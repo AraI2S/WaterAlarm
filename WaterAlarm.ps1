@@ -1,4 +1,4 @@
-﻿# WaterAlarm v1.0.0 - Windows PowerShell 5.1, source-only portable application.
+﻿# WaterAlarm v1.0.1 - Windows PowerShell 5.1, source-only portable application.
 # MIT License. All WinForms controls are created on a DPI-aware STA thread.
 param([switch]$CheckOnly)
 # This script is intended to be launched by Main.vbs / Launcher.ps1.
@@ -11,6 +11,7 @@ $script:OwnsMutex = $false
 $script:StopSignal = $null
 $script:Context = $null
 $script:Tray = $null
+$script:TrayIcons = $null
 $script:ClockTimer = $null
 $script:StopTimer = $null
 $script:CloseTimer = $null
@@ -257,13 +258,31 @@ function Set-PauseState {
     if ($script:Paused) {
         $script:PauseItem.Text = '恢复提醒'
         $script:Tray.Text = '喝水提醒 - 已暂停'
-        $script:Tray.Icon = [System.Drawing.SystemIcons]::Warning
+        $script:TrayIcons.SetPaused($true)
         Write-Log 'INFO' 'Reminders paused via tray menu.'
     } else {
         $script:PauseItem.Text = '暂停提醒'
         $script:Tray.Text = '喝水提醒 - 正在运行'
-        $script:Tray.Icon = [System.Drawing.SystemIcons]::Information
+        $script:TrayIcons.SetPaused($false)
         Write-Log 'INFO' 'Reminders resumed via tray menu.'
+    }
+}
+
+function Reload-TrayIcon {
+    try {
+        $result = $script:TrayIcons.Reload()
+        Write-Log 'INFO' $result
+    } catch {
+        Write-Log 'WARN' ('Tray icon reload failed; keeping previous icon: ' + $_.Exception.Message)
+    }
+}
+
+function Update-TrayIconDpi {
+    try {
+        $result = $script:TrayIcons.RefreshDpi()
+        if ($result) { Write-Log 'INFO' $result }
+    } catch {
+        Write-Log 'WARN' ('Tray icon DPI refresh failed; keeping previous icon: ' + $_.Exception.Message)
     }
 }
 
@@ -291,6 +310,7 @@ try {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
     Add-Type -AssemblyName System.Drawing -ErrorAction Stop
     Add-NonActivatingFormType
+    Add-Type -Path (Join-Path $script:HomeDir 'TrayIconManager.cs') -ReferencedAssemblies @('System.Windows.Forms.dll', 'System.Drawing.dll') -ErrorAction Stop
     [System.Windows.Forms.Application]::EnableVisualStyles()
     if (-not (Get-InstanceLock)) { return }
 
@@ -299,11 +319,13 @@ try {
     $preview = [System.Windows.Forms.ToolStripMenuItem]::new('立即预览提醒')
     $script:PauseItem = [System.Windows.Forms.ToolStripMenuItem]::new('暂停提醒')
     $edit = [System.Windows.Forms.ToolStripMenuItem]::new('编辑配置（重启生效）')
+    $reloadIcon = [System.Windows.Forms.ToolStripMenuItem]::new('重新加载图标')
     $openLog = [System.Windows.Forms.ToolStripMenuItem]::new('打开运行日志')
     $quit = [System.Windows.Forms.ToolStripMenuItem]::new('退出')
     [void]$menu.Items.Add($preview)
     [void]$menu.Items.Add($script:PauseItem)
     [void]$menu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new())
+    [void]$menu.Items.Add($reloadIcon)
     [void]$menu.Items.Add($edit)
     [void]$menu.Items.Add($openLog)
     [void]$menu.Items.Add([System.Windows.Forms.ToolStripSeparator]::new())
@@ -311,12 +333,16 @@ try {
 
     $preview.Add_Click({ try { Show-Reminder } catch { Write-Log 'ERROR' ('Preview failed: ' + $_.Exception.ToString()) } })
     $script:PauseItem.Add_Click({ try { Set-PauseState } catch { Write-Log 'ERROR' ('Pause failed: ' + $_.Exception.ToString()) } })
+    $reloadIcon.Add_Click({ Reload-TrayIcon })
     $edit.Add_Click({ try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $script:ConfigPath + '"') } catch { Write-Log 'ERROR' ('Open config failed: ' + $_.Exception.ToString()) } })
     $openLog.Add_Click({ try { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $script:LogPath + '"') } catch { Write-Log 'ERROR' ('Open log failed: ' + $_.Exception.ToString()) } })
     $quit.Add_Click({ $script:Context.ExitThread() })
 
     $script:Tray = [System.Windows.Forms.NotifyIcon]::new()
-    $script:Tray.Icon = [System.Drawing.SystemIcons]::Information
+    $script:TrayIcons = [PortableTray.TrayIconManager]::new(
+        $script:Tray, $script:HomeDir, [System.Drawing.SystemIcons]::Information,
+        [System.Drawing.SystemIcons]::Warning)
+    Reload-TrayIcon
     $script:Tray.Text = '喝水提醒 - 正在运行'
     $script:Tray.ContextMenuStrip = $menu
     $script:Tray.Add_DoubleClick({ try { Show-Reminder } catch { Write-Log 'ERROR' ('Preview failed: ' + $_.Exception.ToString()) } })
@@ -327,7 +353,10 @@ try {
 
     $script:ClockTimer = [System.Windows.Forms.Timer]::new()
     $script:ClockTimer.Interval = [int]$script:Config.pollSeconds * 1000
-    $script:ClockTimer.Add_Tick({ try { Check-Clock } catch { Write-Log 'ERROR' ('Clock timer: ' + $_.Exception.ToString()) } })
+    $script:ClockTimer.Add_Tick({
+        try { Check-Clock } catch { Write-Log 'ERROR' ('Clock timer: ' + $_.Exception.ToString()) }
+        Update-TrayIconDpi
+    })
 
     $script:StopTimer = [System.Windows.Forms.Timer]::new()
     $script:StopTimer.Interval = 250
@@ -340,7 +369,7 @@ try {
         } catch { Write-Log 'ERROR' ('Stop event failed: ' + $_.Exception.ToString()) }
     })
 
-    Write-Log 'INFO' ('WaterAlarm v1.0.0 started; schedule: ' + ($script:Config.times -join ', '))
+    Write-Log 'INFO' ('WaterAlarm v1.0.1 started; schedule: ' + ($script:Config.times -join ', '))
     $script:ClockTimer.Start()
     $script:StopTimer.Start()
     # No immediate reminder on startup (same as the uploaded AHK file).
@@ -357,6 +386,7 @@ finally {
     if ($null -ne $script:Tray) {
         try { $script:Tray.Visible = $false; $script:Tray.Dispose() } catch { }
     }
+    if ($null -ne $script:TrayIcons) { try { $script:TrayIcons.Dispose() } catch { } }
     if ($null -ne $script:Context) { try { $script:Context.Dispose() } catch { } }
     if ($null -ne $script:StopSignal) { try { $script:StopSignal.Dispose() } catch { } }
     if ($null -ne $script:Mutex) {
