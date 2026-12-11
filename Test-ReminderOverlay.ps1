@@ -4,8 +4,8 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Path (Join-Path $root 'ReminderOverlay.cs') -ReferencedAssemblies @('System.Windows.Forms.dll','System.Drawing.dll')
-$fg = [System.Drawing.ColorTranslator]::FromHtml('#2F5D3A')
-$bg = [System.Drawing.ColorTranslator]::FromHtml('#E7F3E8')
+$outline = [System.Drawing.ColorTranslator]::FromHtml('#2F5D3A')
+$fill = [System.Drawing.ColorTranslator]::FromHtml('#E7F3E8')
 function Assert([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
@@ -22,7 +22,7 @@ try {
         Write-Progress -Activity 'Reminder overlay bitmap checks' -Status ('{0}/{1}: {2}x{3}' -f ($i+1),$cases.Count,$c.W,$c.H) -PercentComplete (100*$i/$cases.Count)
         $x=[int][Math]::Floor(($c.W-$c.CW)/2.0); $y=[int][Math]::Floor(($c.H-$c.CH)/2.0)
         $area=[System.Drawing.Rectangle]::new($x,$y,[int]$c.CW,[int]$c.CH)
-        $bmp=[WaterAlarm.ReminderOverlay]::Render([System.Drawing.Size]::new($c.W,$c.H),$area,$c.Text,'Microsoft YaHei UI',$fg,$bg)
+        $bmp=[WaterAlarm.ReminderOverlay]::Render([System.Drawing.Size]::new($c.W,$c.H),$area,$c.Text,'Microsoft YaHei UI',$fill,$outline)
         try {
             Assert ($bmp.PixelFormat -eq [System.Drawing.Imaging.PixelFormat]::Format32bppPArgb) 'Expected premultiplied alpha surface.'
             $hits=@(0,0,0,0); $transparent=0; $partial=0
@@ -48,7 +48,7 @@ try {
         } finally { $bmp.Dispose() }
     }
     $rejected=$false
-    try { $bad=[WaterAlarm.ReminderOverlay]::Render([System.Drawing.Size]::new(640,480),[System.Drawing.Rectangle]::new(0,0,640,480),'起来喝水','Microsoft YaHei UI',$fg,$bg); $bad.Dispose() }
+    try { $bad=[WaterAlarm.ReminderOverlay]::Render([System.Drawing.Size]::new(640,480),[System.Drawing.Rectangle]::new(0,0,640,480),'起来喝水','Microsoft YaHei UI',$fill,$outline); $bad.Dispose() }
     catch { $rejected=$true }
     Assert $rejected 'Invalid layout was not rejected.'
     Write-Host 'Reminder overlay bitmap checks: PASS' -ForegroundColor Green

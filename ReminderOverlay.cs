@@ -1,4 +1,4 @@
-// MIT. Windows PowerShell 5.1 / .NET Framework-compatible, UI thread only.
+﻿// MIT. Windows PowerShell 5.1 / .NET Framework-compatible, UI thread only.
 // One fully click-through layered window; the existing Form owns all interaction.
 using System;
 using System.Collections.Generic;
@@ -90,14 +90,18 @@ namespace WaterAlarm {
                 throw new ArgumentException("Close area must be within the screen.", "closeArea");
             if (String.IsNullOrWhiteSpace(message)) throw new ArgumentException("Empty reminder.", "message");
             float shortSide = Math.Min(w, h);
-            float margin = Math.Max(2f, shortSide * 0.025f);
-            float gap = Math.Max(2f, shortSide * 0.018f);
-            float upperBottom = closeArea.Top - gap;
-            float lowerTop = closeArea.Bottom + gap;
-            float cellW = (w - 2 * margin - gap) / 2f;
-            float topH = upperBottom - margin, bottomH = h - margin - lowerTop;
+            // Deliberately overscan the four quadrants slightly beyond the screen.
+            // Cropping at the monitor edge makes the reminder feel truly full-screen
+            // instead of timidly inset, while preserving a narrow center band for
+            // the close card.
+            float edgeBleed = Math.Max(4f, shortSide * 0.020f);
+            float centerGap = Math.Max(2f, shortSide * 0.010f);
+            float upperBottom = closeArea.Top - centerGap;
+            float lowerTop = closeArea.Bottom + centerGap;
+            float cellW = (w + 2 * edgeBleed - centerGap) / 2f;
+            float topH = upperBottom + edgeBleed, bottomH = h - lowerTop + edgeBleed;
             if (cellW < 12 || topH < 12 || bottomH < 12) throw new ArgumentException("Not enough room around close area.");
-            float stroke = Math.Max(1f, shortSide * 0.0030f);
+            float stroke = Math.Max(1.5f, shortSide * 0.0042f);
             List<string> elements = new List<string>();
             TextElementEnumerator en = StringInfo.GetTextElementEnumerator(message);
             while (en.MoveNext()) elements.Add(en.GetTextElement());
@@ -107,22 +111,22 @@ namespace WaterAlarm {
             foreach (string element in elements) if (String.IsNullOrWhiteSpace(element)) four = false;
             if (four) {
                 text.AddRange(elements);
-                cells.Add(new RectangleF(margin, margin, cellW, topH));
-                cells.Add(new RectangleF(w-margin-cellW, margin, cellW, topH));
-                cells.Add(new RectangleF(margin, lowerTop, cellW, bottomH));
-                cells.Add(new RectangleF(w-margin-cellW, lowerTop, cellW, bottomH));
+                cells.Add(new RectangleF(-edgeBleed, -edgeBleed, cellW, topH));
+                cells.Add(new RectangleF(w - cellW + edgeBleed, -edgeBleed, cellW, topH));
+                cells.Add(new RectangleF(-edgeBleed, lowerTop, cellW, bottomH));
+                cells.Add(new RectangleF(w - cellW + edgeBleed, lowerTop, cellW, bottomH));
             } else {
                 // Keep arbitrary existing custom messages usable. One or two lines,
                 // split only at text-element boundaries, never truncate characters.
                 if (elements.Count == 1) {
                     text.Add(message);
-                    cells.Add(new RectangleF(margin, margin, w-2*margin, topH));
+                    cells.Add(new RectangleF(-edgeBleed, -edgeBleed, w + 2*edgeBleed, topH));
                 } else {
                     int half = (elements.Count + 1) / 2;
                     text.Add(String.Concat(elements.GetRange(0, half).ToArray()));
                     text.Add(String.Concat(elements.GetRange(half, elements.Count-half).ToArray()));
-                    cells.Add(new RectangleF(margin, margin, w-2*margin, topH));
-                    cells.Add(new RectangleF(margin, lowerTop, w-2*margin, bottomH));
+                    cells.Add(new RectangleF(-edgeBleed, -edgeBleed, w + 2*edgeBleed, topH));
+                    cells.Add(new RectangleF(-edgeBleed, lowerTop, w + 2*edgeBleed, bottomH));
                 }
             }
             Bitmap bitmap = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
@@ -132,8 +136,8 @@ namespace WaterAlarm {
                 using (FontFamily family = font.FontFamily)
                 using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
                 using (Graphics g = Graphics.FromImage(bitmap))
-                using (Pen edge = new Pen(Color.FromArgb(230, outline), stroke))
-                using (Brush ink = new SolidBrush(Color.FromArgb(200, foreground))) {
+                using (Pen edge = new Pen(Color.FromArgb(225, outline), stroke))
+                using (Brush ink = new SolidBrush(Color.FromArgb(232, foreground))) {
                     g.Clear(Color.Transparent);
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;

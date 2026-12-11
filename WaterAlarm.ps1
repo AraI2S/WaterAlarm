@@ -1,4 +1,4 @@
-﻿# WaterAlarm v1.0.2 - Windows PowerShell 5.1, source-only portable application.
+﻿# WaterAlarm v1.0.3 - Windows PowerShell 5.1, source-only portable application.
 # MIT License. All WinForms controls are created on a DPI-aware STA thread.
 param([switch]$CheckOnly)
 # This script is intended to be launched by Main.vbs / Launcher.ps1.
@@ -224,10 +224,12 @@ function Show-Reminder {
         $form.Location = [System.Drawing.Point]::new($left, $top)
         $foreground = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.foreground)
         $background = $form.BackColor
+        $overlayFill = $background
+        $overlayOutline = $foreground
         $localCloseArea = [System.Drawing.Rectangle]::new(($left - $screen.Left), ($top - $screen.Top), $w, $h)
         try {
             $script:Overlay = [WaterAlarm.ReminderOverlay]::new($screen, $localCloseArea,
-                [string]$script:Config.message, [string]$a.font, $foreground, $background)
+                [string]$script:Config.message, [string]$a.font, $overlayFill, $overlayOutline)
             $script:OverlayScreen = $screen
             $script:OverlayDpi = $dpi
         } catch {
@@ -423,7 +425,7 @@ try {
         } catch { Write-Log 'ERROR' ('Stop event failed: ' + $_.Exception.ToString()) }
     })
 
-    Write-Log 'INFO' ('WaterAlarm v1.0.2 started; schedule: ' + ($script:Config.times -join ', '))
+    Write-Log 'INFO' ('WaterAlarm v1.0.3 started; schedule: ' + ($script:Config.times -join ', '))
     $script:ClockTimer.Start()
     $script:StopTimer.Start()
     # No immediate reminder on startup (same as the uploaded AHK file).
