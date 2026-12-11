@@ -13,6 +13,7 @@
   "hint": "点击关闭",
   "durationSeconds": 20,
   "pollSeconds": 5,
+  "idleMinutes": 5,
   "appearance": {
     "width": 400,
     "height": 100,

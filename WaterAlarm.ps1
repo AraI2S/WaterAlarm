@@ -1,4 +1,4 @@
-﻿# WaterAlarm v1.0.3 - Windows PowerShell 5.1, source-only portable application.
+﻿# WaterAlarm v1.0.4 - Windows PowerShell 5.1, source-only portable application.
 # MIT License. All WinForms controls are created on a DPI-aware STA thread.
 param([switch]$CheckOnly)
 # This script is intended to be launched by Main.vbs / Launcher.ps1.
@@ -15,6 +15,10 @@ $script:TrayIcons = $null
 $script:ClockTimer = $null
 $script:StopTimer = $null
 $script:CloseTimer = $null
+$script:ActivityTimer = $null
+$script:ActivityMonitor = $null
+$script:ActivityState = 'Unknown'
+$script:AutomaticPopup = $false
 $script:Popup = $null
 $script:Overlay = $null
 $script:OverlayScreen = $null
@@ -59,6 +63,14 @@ function Read-Config {
     }
     if ([int]$c.pollSeconds -lt 1 -or [int]$c.pollSeconds -gt 30) {
         throw 'pollSeconds must be 1 to 30.'
+    }
+    # Backward compatibility: existing customized v1 configs may omit this field.
+    if ($null -eq $c.PSObject.Properties['idleMinutes']) {
+        $c | Add-Member -NotePropertyName idleMinutes -NotePropertyValue 5
+    }
+    if (($c.idleMinutes -isnot [int] -and $c.idleMinutes -isnot [long]) -or
+        $c.idleMinutes -lt 0 -or $c.idleMinutes -gt 1440) {
+        throw 'idleMinutes must be an integer from 0 to 1440.'
     }
     if ($null -eq $c.appearance) { throw 'Missing appearance.' }
     if ([int]$c.appearance.width -lt 160 -or [int]$c.appearance.width -gt 1000 -or
@@ -175,6 +187,7 @@ namespace WaterAlarm {
 }
 
 function Close-Reminder {
+    $script:AutomaticPopup = $false
     if ($null -ne $script:CloseTimer) { $script:CloseTimer.Stop() }
     # Release the visual layer first, then the interactive center card. All
     # dismissal paths use this function; a cleanup error cannot strand the other.
@@ -196,7 +209,9 @@ function Close-Reminder {
 }
 
 function Show-Reminder {
+    param([switch]$Automatic)
     Close-Reminder
+    $script:AutomaticPopup = [bool]$Automatic
     try {
         $a = $script:Config.appearance
         $form = [WaterAlarm.NoActivateForm]::new()
@@ -287,15 +302,55 @@ function Show-Reminder {
 }
 
 
+function Update-TrayStatus {
+    if ($script:Paused) { $status = '已暂停' }
+    else {
+        $status = switch ($script:ActivityState) {
+            'Active' { '正在运行' }
+            'Idle' { '智能休眠' }
+            'DesktopUnavailable' { '休眠（桌面不可用）' }
+            'WaitingForInput' { '休眠（等待输入）' }
+            default { '休眠（活动状态未知）' }
+        }
+    }
+    $script:Tray.Text = '喝水提醒 - ' + $status
+}
+
+function Update-UserActivity {
+    $state = [string]$script:ActivityMonitor.Poll()
+    if ($state -ne $script:ActivityState) {
+        $script:ActivityState = $state
+        Write-Log 'INFO' ('User activity: ' + $state)
+        Update-TrayStatus
+    }
+    # An automatic reminder must not survive into a blocked desktop or idle period.
+    # Explicit preview is independent of the ordinary idle threshold and pause.
+    if ($state -ne 'Active' -and $null -ne $script:Popup -and
+        ($script:AutomaticPopup -or $state -eq 'DesktopUnavailable' -or $state -eq 'Unknown')) { Close-Reminder }
+}
+
 function Check-Clock {
+    param([switch]$SuppressOnly)
+    # Both the 1 s activity timer and the original schedule timer use this gate.
+    # The activity timer can consume a suppressed slot but cannot show reminders.
+    Update-UserActivity
+    Invoke-ScheduledSlot -Now ([DateTime]::Now) -SuppressOnly:$SuppressOnly
+}
+
+function Invoke-ScheduledSlot {
+    param([datetime]$Now, [switch]$SuppressOnly)
     if ($script:Paused) { return }
-    $now = [DateTime]::Now
     $hhmm = $now.ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture)
     if (-not $script:ReminderTimes.Contains($hhmm)) { return }
+    if ($SuppressOnly -and $script:ActivityState -eq 'Active') { return }
     $key = $now.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
     if ($script:Fired.Add($key)) {
+        if ($script:ActivityState -ne 'Active') {
+            Write-Log 'INFO' ("Skipped reminder: $key; activity: " + $script:ActivityState)
+            return
+        }
         Write-Log 'INFO' "Scheduled reminder: $key"
-        Show-Reminder
+        Show-Reminder -Automatic
     }
 }
 
@@ -303,15 +358,15 @@ function Set-PauseState {
     $script:Paused = -not $script:Paused
     if ($script:Paused) {
         $script:PauseItem.Text = '恢复提醒'
-        $script:Tray.Text = '喝水提醒 - 已暂停'
         $script:TrayIcons.SetPaused($true)
         Write-Log 'INFO' 'Reminders paused via tray menu.'
     } else {
         $script:PauseItem.Text = '暂停提醒'
-        $script:Tray.Text = '喝水提醒 - 正在运行'
         $script:TrayIcons.SetPaused($false)
         Write-Log 'INFO' 'Reminders resumed via tray menu.'
     }
+    Update-UserActivity
+    Update-TrayStatus
 }
 
 function Reload-TrayIcon {
@@ -339,6 +394,7 @@ if ($CheckOnly) {
         Write-Host 'Config.json: PASS' -ForegroundColor Green
         Write-Host ('Schedule: ' + ($checked.times -join ', '))
         Write-Host ('Duration: ' + $checked.durationSeconds + ' s; polling: ' + $checked.pollSeconds + ' s')
+        Write-Host ('Idle threshold: ' + $checked.idleMinutes + ' min (0 = ordinary idle disabled)')
     } catch {
         Write-Host ('Config.json: FAIL - ' + $_.Exception.Message) -ForegroundColor Red
         exit 1
@@ -356,6 +412,8 @@ try {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
     Add-Type -AssemblyName System.Drawing -ErrorAction Stop
     Add-NonActivatingFormType
+    Add-Type -Path (Join-Path $script:HomeDir 'UserActivityMonitor.cs') -ErrorAction Stop
+    $script:ActivityMonitor = [WaterAlarm.UserActivityMonitor]::new([int]$script:Config.idleMinutes)
     Add-Type -Path (Join-Path $script:HomeDir 'ReminderOverlay.cs') -ReferencedAssemblies @('System.Windows.Forms.dll', 'System.Drawing.dll') -ErrorAction Stop
     Add-Type -Path (Join-Path $script:HomeDir 'TrayIconManager.cs') -ReferencedAssemblies @('System.Windows.Forms.dll', 'System.Drawing.dll') -ErrorAction Stop
     [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -390,13 +448,20 @@ try {
         $script:Tray, $script:HomeDir, [System.Drawing.SystemIcons]::Information,
         [System.Drawing.SystemIcons]::Warning)
     Reload-TrayIcon
-    $script:Tray.Text = '喝水提醒 - 正在运行'
+    Update-TrayStatus
     $script:Tray.ContextMenuStrip = $menu
     $script:Tray.Add_DoubleClick({ try { Show-Reminder } catch { Write-Log 'ERROR' ('Preview failed: ' + $_.Exception.ToString()) } })
     $script:Tray.Visible = $true
 
     $script:CloseTimer = [System.Windows.Forms.Timer]::new()
     $script:CloseTimer.Add_Tick({ try { Close-Reminder } catch { Write-Log 'ERROR' ('Close timer: ' + $_.Exception.ToString()) } })
+
+    # Keep activity detection independent from the original configurable schedule.
+    $script:ActivityTimer = [System.Windows.Forms.Timer]::new()
+    $script:ActivityTimer.Interval = 1000
+    $script:ActivityTimer.Add_Tick({
+        try { Check-Clock -SuppressOnly } catch { Write-Log 'ERROR' ('Activity timer: ' + $_.Exception.ToString()) }
+    })
 
     $script:ClockTimer = [System.Windows.Forms.Timer]::new()
     $script:ClockTimer.Interval = [int]$script:Config.pollSeconds * 1000
@@ -425,7 +490,9 @@ try {
         } catch { Write-Log 'ERROR' ('Stop event failed: ' + $_.Exception.ToString()) }
     })
 
-    Write-Log 'INFO' ('WaterAlarm v1.0.3 started; schedule: ' + ($script:Config.times -join ', '))
+    Write-Log 'INFO' ('WaterAlarm v1.0.4 started; schedule: ' + ($script:Config.times -join ', '))
+    Update-UserActivity
+    $script:ActivityTimer.Start()
     $script:ClockTimer.Start()
     $script:StopTimer.Start()
     # No immediate reminder on startup (same as the uploaded AHK file).
@@ -436,7 +503,7 @@ catch {
 }
 finally {
     try { Close-Reminder } catch { }
-    foreach ($obj in @($script:ClockTimer, $script:StopTimer, $script:CloseTimer)) {
+    foreach ($obj in @($script:ActivityTimer, $script:ClockTimer, $script:StopTimer, $script:CloseTimer)) {
         if ($null -ne $obj) { try { $obj.Stop(); $obj.Dispose() } catch { } }
     }
     if ($null -ne $script:Tray) {
