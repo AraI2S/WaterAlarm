@@ -1,10 +1,10 @@
 ﻿WaterAlarm · Windows PowerShell 5.1 绿色免安装版
-版本：v1.0.1（2026-11-29）
+版本：v1.0.2（2026-12-11）
 授权：MIT（见 LICENSE.txt）
 
 一、使用方法
 
-升级现有 v1.0.0：先从托盘退出旧进程，将本包文件覆盖到原程序目录。Config.json 与此次上传版本逐字节相同；如之后已自行修改，请保留自己的 Config.json。既有 WaterAlarm.log 和 Icon.png / Icon 不需要删除。随后双击 Main.vbs。
+升级现有 v1.0.0 / v1.0.1：先从托盘退出旧进程，将本包文件覆盖到原程序目录。Config.json 与 v1.0.1 交接包逐字节相同；如之后已自行修改，请保留自己的 Config.json。既有 WaterAlarm.log 和 Icon.png / Icon 不需要删除。随后双击 Main.vbs。
 
 1. 解压整个文件夹到可写目录，例如 D:\Tools\WaterAlarm（不要只拿出一个 .ps1）。
 2. 如旧的 AutoHotkey WaterAlarm.ahk 仍在运行，请先从 AHK 托盘图标退出旧版，否则两个版本会同时提醒。
@@ -21,18 +21,18 @@
 5. 若需要开机自启，Win+R 输入 shell:startup，将 Main.vbs 的快捷方式放到打开的启动目录。
    不要同时给旧 AHK 和新版设置自启。
 
-二、保留的原版行为（沿用 v1.0.0 的迁移记录，本次以用户上传的 v1.0.0 包为准）
+二、提醒行为（基于 v1.0.1，v1.0.2 更新显示方式）
 
 每天 7 个提醒时间：10:20、11:10、14:30、15:40、16:30、17:20、18:10。
 注意：更早的聊天记录里曾出现“14:50”，但本次实际上传的 AHK 文件写的是“14:30”。
 本次更新严格保留上传配置的 14:30；若想改回 14:50，只编辑 Config.json 中的对应项。
 
-- 本地系统时钟每 5 秒检查一次；同一日期、同一计划时间只触发一次。
+- 本地系统时钟每 5 秒检查一次；同一进程内同一日期、同一计划时间只触发一次；重启后可能在同一分钟再触发。
 - 不设启动时测试弹窗，正式时间点到达时才自动显示。
 - 完全无主动播放声音：不用 SoundBeep、MessageBox、Toast、TrayTip 等提醒机制。
-- 绿色无边框卡片，主屏幕几何中心，始终置顶、不抢键盘焦点；主文字水平/垂直居中，下面另有“点击关闭”。
-- 鼠标点击卡片任意位置（含文字和底部说明）关闭；20 秒后自动关闭。
-- 程序常驻期间除了到点弹出的绿色卡片，仅显示托盘图标；没有持续控制台窗口。
+- 主屏幕四象限巨型提醒字（左上起、右上来、左下喝、右下水），底层桌面完全不加遮罩，文字半透明且有浅绿细描边；视觉层置顶、不抢键盘焦点，整个视觉层鼠标穿透。
+- 屏幕几何正中心保留原尺寸浅绿色卡片，内容为“点击关闭”；点击该卡片任意位置，两层同时关闭。其他位置照常操作原应用，包括巨型文字上。默认 20 秒后两层同时自动关闭。
+- 程序常驻期间只有托盘图标；提醒结束后不保留任何覆盖窗口，没有持续控制台窗口。
 - 单实例：再次启动会通过命名事件通知之前的同版本进程退出，并等待互斥锁交接。
 
 三、移植后的可见变化
@@ -50,7 +50,9 @@
 Main.vbs         推荐双击入口（Windows Script Host 隐藏启动器）
 Main.cmd         独立于 WSH 的可选启动入口（可能短暂闪一下 CMD/PowerShell）
 Launcher.ps1     使用 ProcessStartInfo.UseShellExecute=false 和 CreateNoWindow=true 启动常驻进程
-WaterAlarm.ps1   源码主体，WinForms 托盘、定时器、互斥锁、绿色提醒窗、DPI 调用
+WaterAlarm.ps1   源码主体，WinForms 托盘、定时器、互斥锁、关闭卡片、DPI 调用
+ReminderOverlay.cs 巨型文字分层窗口及独立位图绘制（Add-Type 加载）
+Test-ReminderOverlay.ps1 可选 Windows 位图自检，不创建可见窗口或修改配置
 Config.json      提醒时间、显示文字、持续时间、视觉设置
 Check.cmd        手动校验 Config.json，打开控制台显示 PASS/FAIL；不启动后台常驻进程
 TrayIconManager.cs 可复用托盘图标管理源码（Add-Type 加载，无需额外组件）
@@ -70,7 +72,7 @@ pollSeconds：检查时间间隔，默认 5（1~30）。
 appearance.width/height：96 DPI 基准下的卡片宽高，默认 400 × 100。
 appearance.background/foreground/hintColor：6 位 RGB 十六进制颜色（省略 #）。
 appearance.font：字体名称，默认 Microsoft YaHei UI。
-appearance.mainFontPt/hintFontPt：文字字号，默认 23pt 和 9pt。
+appearance.mainFontPt/hintFontPt：中心关闭卡片文字字号和旧版回退辅助字号，默认 23pt 和 9pt。巨型文字字号由屏幕尺寸自动求解。
 
 编辑后先双击 Check.cmd，看到 Config.json: PASS 后再退出/重新双击 Main.vbs。
 遇到配置错误时，后台程序会拒绝启动并写入 WaterAlarm.log，避免用错误的时间静默运行；
@@ -83,9 +85,9 @@ Check.cmd 提供可见的 PASS/FAIL 结果。它会显示控制台是有意的�
 [ ] 1. 确认 Windows 10 1703 或更高（建议 Windows 10/11）、Windows PowerShell 5.1、.NET Framework 4.x、Windows Script Host 可用。
 [ ] 2. 先退出旧 AHK，解压到可写目录，双击 Check.cmd，看到 Config.json: PASS 和 7 个正确时间。
 [ ] 3. 双击 Main.vbs，观察没有 Windows Terminal/CMD/PowerShell 常驻窗口，右下角出现且仅出现一个托盘图标；任务管理器看到后台 powershell.exe 属于预期现象。
-[ ] 4. 右键托盘“立即预览提醒”：绿色卡片在主屏幕完整几何正中心；“起来喝水”在卡片中心，底部文字独立居中。
-[ ] 5. 在 100%、150%、200% 缩放以及 4K 屏上重复步骤 4：检查字是否锐利、尺寸相近、无错位或裁切；如有混合 DPI 多屏，仍应出现在主屏幕居中。Windows 字体/WinForms 行为需实机确认。
-[ ] 6. 在浏览器或文本编辑器持续输入时预览：键盘焦点继续留在原窗口；单击卡片主体、文字和底部提示均能立即关闭；单击也不能激活浮层。
+[ ] 4. 右键托盘“立即预览提醒”：四字分居主屏四象限，整体尽量铺满，底层桌面无遮挡且字形半透明；浅绿色“点击关闭”卡片位于主屏完整几何正中心。
+[ ] 5. 在 100%、150%、200% 缩放以及 4K 屏上重复步骤 4：检查字是否锐利、无错位或裁切，中心卡片按 DPI 缩放；如有混合 DPI 多屏，仍应只出现在主屏。Windows 字体/WinForms 行为需实机确认。
+[ ] 6. 在浏览器或文本编辑器持续输入时预览：键盘焦点继续留在原窗口；点击巨型文字笔画、文字之间透明空白、其他原应用区域，均应继续原操作且提醒不消失；点击中心卡片任意位置立即关闭两层，卡片不激活。
 [ ] 7. 预览后什么也不点，约 20 秒关闭；打开系统音量观察或耳机监听，没有 Windows 提示音、应用提示音。
 [ ] 8. 托盘“暂停提醒”后可通过菜单及悬浮文字辨识暂停状态；手动预览仍可用。恢复后正常计划提醒；重复点击不会产生双重挂钩或多份定时器。
 [ ] 9. 为避免等待数小时，先备份 Config.json，将 times 临时改为系统当前时间的下一分钟；运行 Check.cmd 校验并退出/重启程序，观察到点提醒一次，同一分钟无重复。测完务必恢复原 Config.json 并重新启动。
@@ -96,7 +98,7 @@ Check.cmd 提供可见的 PASS/FAIL 结果。它会显示控制台是有意的�
 
 七、运行限制与故障排查
 
-- 这是 Windows 桌面交互程序，不能在当前提供文件的 Linux 环境运行。本次已进行源代码差异、图标编码布局、配置及 ZIP 完整性检查；未执行 Windows PowerShell/C# 编译或 Windows 实机 GUI/DPI/声音/单实例测试。请按第六节验收后再长期自启。
+- 这是 Windows 桌面交互程序，不能在当前提供文件的 Linux 环境运行。本次对 v1.0.2 进行源码差异、配置及 ZIP 完整性检查；未执行 Windows PowerShell/C# 编译、位图自检或 Windows 实机 GUI/DPI/声音/单实例测试。请按第六节验收后再长期自启。
 - 若启动后没有图标，请查看同目录 WaterAlarm.log 与 WaterAlarm-launch-error.log；再使用 Check.cmd 检查配置。脚本故意不会弹出带 Windows 提示音的错误对话框。
 - 文件夹需要写权限，以便写日志；配置采用 UTF-8，建议用 Windows 记事本编辑，保留合法 JSON 语法。
 - 如果 Windows Script Host 被组织策略禁用，Main.vbs 无法启动；可以改用不依赖 WSH 的 Main.cmd，此时启动器可能短暂显示控制台，但后台进程仍使用 CreateNoWindow。
@@ -139,7 +141,24 @@ Check.cmd 提供可见的 PASS/FAIL 结果。它会显示控制台是有意的�
   powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Test-TrayIcon.ps1
 它使用系统临时目录中的合成测试 PNG，不修改实际图标、配置或常驻进程；检查尺寸、Alpha、优先级、错误回退、暂停与文件释放。此测试脚本也尚未在 Windows 执行。
 
-九、版本历史
+九、巨型文字提醒（v1.0.2）
+
+- 技术：Win32 WS_EX_LAYERED + WS_EX_TRANSPARENT + WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW；用 UpdateLayeredWindow 上传预乘 Alpha 的透明位图。纯视觉层不接收点击，不依赖同线程 HTTRANSPARENT 或模拟转发鼠标事件。中心卡片仍是原非激活 WinForms 窗口，位于视觉层之上。
+- 默认字色沿用 appearance.foreground（#2F5D3A），约 78% 不透明；描边使用 appearance.background（#E7F3E8），约 90% 不透明。屏幕其他像素 Alpha=0，不做整屏变暗。按实际字形边界统一等比例放大，适应横屏、竖屏和超宽屏；保持字形比例，因此宽屏可能有更多横向留白。中心水平带留空，使关闭卡片不会遮住文字。
+- 配置文件未变。四个非空白文本元素按 2×2 排列，其他自定义文字按一行或上下两行显示；复杂文字、缺字字体和不适合的布局仍需检查。旧 appearance.width/height 仍控制中心卡片尺寸，旧颜色及字体仍生效。
+- 关闭卡片和文字层共用原 20 秒定时器；反复预览、手动关闭、自动关闭、退出和显示器尺寸/DPI 改变时统一清理。当前提醒期间显示器重配置时会关闭本次提醒，下一次按新屏幕参数渲染。视觉层绘制或上传异常记 WARN 并回退原绿色卡片，保持提醒可用。
+- 不新增热键、鼠标钩子、全局输入监听或定时器。屏幕中心仍保留原可点区域，不增加点击延迟或确认步骤。这个区域内的正常点击仍可能关闭提醒，和原卡片交互一致。
+- 可选 Windows 位图自检（不启动常驻、不弹提醒）：
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\Test-ReminderOverlay.ps1
+  检查默认四字、其他文字、不同画幅、Alpha、中心透明带及异常布局。不能替代 Windows 实际窗口合成/跨进程输入测试。
+- 实机重点：预览时在巨型文字笔画上点击网页按钮，验证点击确实到达原应用、提醒仍在；测试滚轮、拖动和打字。随后点击中心、再预览等待自动关闭，反复预览检查无残层；在暂停、图标重载、托盘退出及 4K / 混合 DPI 环境确认原功能保持。独占全屏、锁屏和安全桌面不保证可覆盖；异常时检查 WaterAlarm.log。
+
+十、版本历史
+
+v1.0.2 · 2026-12-11（待实机验收）
+- 新增独立全屏透明文字层，中心卡片作为唯一鼠标关闭区域，保持不抢焦点和自动关闭。
+- 保持 v1.0.1 的配置、调度、托盘图标、暂停、启动与单实例协议不变。
+- 附位图自检；失败回退原卡片。
 
 v1.0.1 · 2026-11-29（待实机验收）
 - 新增通用 PNG 托盘图标管理、热重载、DPI 自适应、错误回退和资源释放。

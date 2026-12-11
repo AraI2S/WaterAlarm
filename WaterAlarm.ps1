@@ -1,4 +1,4 @@
-﻿# WaterAlarm v1.0.1 - Windows PowerShell 5.1, source-only portable application.
+﻿# WaterAlarm v1.0.2 - Windows PowerShell 5.1, source-only portable application.
 # MIT License. All WinForms controls are created on a DPI-aware STA thread.
 param([switch]$CheckOnly)
 # This script is intended to be launched by Main.vbs / Launcher.ps1.
@@ -16,6 +16,9 @@ $script:ClockTimer = $null
 $script:StopTimer = $null
 $script:CloseTimer = $null
 $script:Popup = $null
+$script:Overlay = $null
+$script:OverlayScreen = $null
+$script:OverlayDpi = 0
 $script:BigFont = $null
 $script:SmallFont = $null
 $script:Paused = $false
@@ -173,10 +176,20 @@ namespace WaterAlarm {
 
 function Close-Reminder {
     if ($null -ne $script:CloseTimer) { $script:CloseTimer.Stop() }
-    if ($null -ne $script:Popup) {
-        $old = $script:Popup
-        $script:Popup = $null
-        try { $old.Close() } finally { $old.Dispose() }
+    # Release the visual layer first, then the interactive center card. All
+    # dismissal paths use this function; a cleanup error cannot strand the other.
+    $overlay = $script:Overlay
+    $script:Overlay = $null
+    $script:OverlayScreen = $null
+    $script:OverlayDpi = 0
+    if ($null -ne $overlay) {
+        try { $overlay.Dispose() } catch { Write-Log 'ERROR' ('Overlay cleanup: ' + $_.Exception.ToString()) }
+    }
+    $old = $script:Popup
+    $script:Popup = $null
+    if ($null -ne $old) {
+        try { try { $old.Close() } finally { $old.Dispose() } }
+        catch { Write-Log 'ERROR' ('Card cleanup: ' + $_.Exception.ToString()) }
     }
     if ($null -ne $script:BigFont) { $script:BigFont.Dispose(); $script:BigFont = $null }
     if ($null -ne $script:SmallFont) { $script:SmallFont.Dispose(); $script:SmallFont = $null }
@@ -184,62 +197,93 @@ function Close-Reminder {
 
 function Show-Reminder {
     Close-Reminder
-    $a = $script:Config.appearance
-    $form = [WaterAlarm.NoActivateForm]::new()
-    $script:Popup = $form
-    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-    $form.ShowInTaskbar = $false
-    $form.TopMost = $true
-    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
-    $form.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.background)
+    try {
+        $a = $script:Config.appearance
+        $form = [WaterAlarm.NoActivateForm]::new()
+        $script:Popup = $form
+        $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+        $form.ShowInTaskbar = $false
+        $form.TopMost = $true
+        $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+        $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+        $form.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.background)
 
-    # Query the primary display in physical pixels after applying PMv2.
-    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $form.Location = [System.Drawing.Point]::new([int]$screen.Left, [int]$screen.Top)
-    $dpi = [WaterAlarmNative]::GetDpiForWindow($form.Handle)
-    if ($dpi -lt 96 -or $dpi -gt 768) { throw "Unexpected window DPI: $dpi" }
-    $scale = [double]$dpi / 96.0
-    $w = [int][Math]::Round([double]$a.width * $scale)
-    $h = [int][Math]::Round([double]$a.height * $scale)
-    $form.ClientSize = [System.Drawing.Size]::new($w, $h)
+        # Query the primary display in physical pixels after applying PMv2.
+        $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $form.Location = [System.Drawing.Point]::new([int]$screen.Left, [int]$screen.Top)
+        $dpi = [WaterAlarmNative]::GetDpiForWindow($form.Handle)
+        if ($dpi -lt 96 -or $dpi -gt 768) { throw "Unexpected window DPI: $dpi" }
+        $scale = [double]$dpi / 96.0
+        $w = [int][Math]::Round([double]$a.width * $scale)
+        $h = [int][Math]::Round([double]$a.height * $scale)
+        $form.ClientSize = [System.Drawing.Size]::new($w, $h)
 
-    $script:BigFont = [System.Drawing.Font]::new([string]$a.font, [single]$a.mainFontPt,
-        [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
-    $script:SmallFont = [System.Drawing.Font]::new([string]$a.font, [single]$a.hintFontPt,
-        [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
+        # Form has no border; the frame and main label share the same geometric center.
+        $left = [int]($screen.Left + [Math]::Floor(($screen.Width - $form.Width) / 2.0))
+        $top = [int]($screen.Top + [Math]::Floor(($screen.Height - $form.Height) / 2.0))
+        $form.Location = [System.Drawing.Point]::new($left, $top)
+        $foreground = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.foreground)
+        $background = $form.BackColor
+        $localCloseArea = [System.Drawing.Rectangle]::new(($left - $screen.Left), ($top - $screen.Top), $w, $h)
+        try {
+            $script:Overlay = [WaterAlarm.ReminderOverlay]::new($screen, $localCloseArea,
+                [string]$script:Config.message, [string]$a.font, $foreground, $background)
+            $script:OverlayScreen = $screen
+            $script:OverlayDpi = $dpi
+        } catch {
+            # An unsupported surface/font or a native composition failure must not
+            # disable the reminder. Preserve the original card as a safe fallback.
+            Write-Log 'WARN' ('Visual overlay failed; using original card: ' + $_.Exception.ToString())
+            $script:Overlay = $null
+        }
 
-    $main = [System.Windows.Forms.Label]::new()
-    $main.Bounds = [System.Drawing.Rectangle]::new(0, 0, $w, $h)
-    $main.Text = [string]$script:Config.message
-    $main.Font = $script:BigFont
-    $main.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $main.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.foreground)
-    $main.BackColor = [System.Drawing.Color]::Transparent
-    $main.Add_Click({ Close-Reminder })
-    [void]$form.Controls.Add($main)
+        $script:BigFont = [System.Drawing.Font]::new([string]$a.font, [single]$a.mainFontPt,
+            [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+        $script:SmallFont = [System.Drawing.Font]::new([string]$a.font, [single]$a.hintFontPt,
+            [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Point)
 
-    $hint = [System.Windows.Forms.Label]::new()
-    $hintY = [int][Math]::Round($h * 0.76)
-    $hintH = [int][Math]::Round($h * 0.20)
-    $hint.Bounds = [System.Drawing.Rectangle]::new(0, $hintY, $w, $hintH)
-    $hint.Text = [string]$script:Config.hint
-    $hint.Font = $script:SmallFont
-    $hint.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $hint.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.hintColor)
-    $hint.BackColor = [System.Drawing.Color]::Transparent
-    $hint.Add_Click({ Close-Reminder })
-    [void]$form.Controls.Add($hint)
-    $hint.BringToFront()
+        $main = [System.Windows.Forms.Label]::new()
+        $main.Bounds = [System.Drawing.Rectangle]::new(0, 0, $w, $h)
+        if ($null -ne $script:Overlay) {
+            $main.Text = [string]$script:Config.hint
+        } else {
+            $main.Text = [string]$script:Config.message
+        }
+        $main.Font = $script:BigFont
+        $main.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+        $main.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.foreground)
+        $main.BackColor = [System.Drawing.Color]::Transparent
+        $form.Add_Click({ Close-Reminder })
+        $main.Add_Click({ Close-Reminder })
+        [void]$form.Controls.Add($main)
 
-    # Form has no border; the frame and main label share the same geometric center.
-    $left = [int]($screen.Left + [Math]::Floor(($screen.Width - $form.Width) / 2.0))
-    $top = [int]($screen.Top + [Math]::Floor(($screen.Height - $form.Height) / 2.0))
-    $form.Location = [System.Drawing.Point]::new($left, $top)
-    $form.Show() # ShowWithoutActivation + WS_EX_NOACTIVATE keep keyboard focus.
-    $script:CloseTimer.Interval = [int]$script:Config.durationSeconds * 1000
-    $script:CloseTimer.Start()
+        if ($null -eq $script:Overlay) {
+            $hint = [System.Windows.Forms.Label]::new()
+            $hintY = [int][Math]::Round($h * 0.76)
+            $hintH = [int][Math]::Round($h * 0.20)
+            $hint.Bounds = [System.Drawing.Rectangle]::new(0, $hintY, $w, $hintH)
+            $hint.Text = [string]$script:Config.hint
+            $hint.Font = $script:SmallFont
+            $hint.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+            $hint.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#' + [string]$a.hintColor)
+            $hint.BackColor = [System.Drawing.Color]::Transparent
+            $hint.Add_Click({ Close-Reminder })
+            [void]$form.Controls.Add($hint)
+            $hint.BringToFront()
+        }
+
+        $form.Show() # ShowWithoutActivation + WS_EX_NOACTIVATE keep keyboard focus.
+        if ($null -ne $script:Overlay) {
+            [WaterAlarm.ReminderOverlay]::RaiseCloseWindow($form.Handle)
+        }
+        $script:CloseTimer.Interval = [int]$script:Config.durationSeconds * 1000
+        $script:CloseTimer.Start()
+    } catch {
+        Close-Reminder
+        throw
+    }
 }
+
 
 function Check-Clock {
     if ($script:Paused) { return }
@@ -310,6 +354,7 @@ try {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
     Add-Type -AssemblyName System.Drawing -ErrorAction Stop
     Add-NonActivatingFormType
+    Add-Type -Path (Join-Path $script:HomeDir 'ReminderOverlay.cs') -ReferencedAssemblies @('System.Windows.Forms.dll', 'System.Drawing.dll') -ErrorAction Stop
     Add-Type -Path (Join-Path $script:HomeDir 'TrayIconManager.cs') -ReferencedAssemblies @('System.Windows.Forms.dll', 'System.Drawing.dll') -ErrorAction Stop
     [System.Windows.Forms.Application]::EnableVisualStyles()
     if (-not (Get-InstanceLock)) { return }
@@ -362,6 +407,15 @@ try {
     $script:StopTimer.Interval = 250
     $script:StopTimer.Add_Tick({
         try {
+            # On display reconfiguration dismiss the entire transient pair rather
+            # than leave a stale full-screen surface or a misplaced close target.
+            if ($null -ne $script:Overlay -and $null -ne $script:Popup) {
+                $primary = [System.Windows.Forms.Screen]::PrimaryScreen
+                if ($null -eq $primary -or -not $primary.Bounds.Equals($script:OverlayScreen) -or
+                    [WaterAlarmNative]::GetDpiForWindow($script:Popup.Handle) -ne $script:OverlayDpi) {
+                    Close-Reminder
+                }
+            }
             if ($script:StopSignal.WaitOne(0)) {
                 Write-Log 'INFO' 'Restart requested by another instance.'
                 $script:Context.ExitThread()
@@ -369,7 +423,7 @@ try {
         } catch { Write-Log 'ERROR' ('Stop event failed: ' + $_.Exception.ToString()) }
     })
 
-    Write-Log 'INFO' ('WaterAlarm v1.0.1 started; schedule: ' + ($script:Config.times -join ', '))
+    Write-Log 'INFO' ('WaterAlarm v1.0.2 started; schedule: ' + ($script:Config.times -join ', '))
     $script:ClockTimer.Start()
     $script:StopTimer.Start()
     # No immediate reminder on startup (same as the uploaded AHK file).

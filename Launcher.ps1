@@ -1,4 +1,4 @@
-﻿# WaterAlarm v1.0.1 - Stage 2: spawn Windows PowerShell 5.1 without a console.
+﻿# WaterAlarm v1.0.2 - Stage 2: spawn Windows PowerShell 5.1 without a console.
 # MIT licensed. Source only: no EXE packaging.
 $ErrorActionPreference = 'Stop'
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
